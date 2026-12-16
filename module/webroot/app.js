@@ -109,6 +109,7 @@
         lastWrite: doc.lastWrite || { ts: 0, file: "", sha256: "" },
         backups: arr(doc.backups),
         desired: {},
+        layerDesired: {},
         profiles: [],
         layers: arr(doc.layers).map(function (l) { return { id: l.id, ok: l.ok, readOnly: l.readOnly, note: l.note || "" }; }),
         packages: {},
@@ -153,21 +154,28 @@
     var map = (doc && doc.packages) || {};
     var names = Object.keys(map);
     var base = state.appMeta || {};
+    var layerDesiredMap = (doc && doc.layerDesired) || {};
     return names.map(function (pkg) {
       var m = base[pkg] || {};
       var entry = map[pkg] || {};
       var desired = (doc.desired || {})[pkg] || "unset";
       var layers = entry;
       if (entry && entry.layers && typeof entry.layers === "object") layers = entry.layers;
-      var tracked = desired === "on" || desired === "off";
+      var layerTargets = layerDesiredMap[pkg] || {};
+      var layerTargetCount = Object.keys(layerTargets).length;
+      var tracked = desired === "on" || desired === "off" || layerTargetCount > 0;
       var activeOn = layersOnCount(layers);
       var isOn = activeOn > 0;
       var actual = !isOn ? "off" : (activeOn >= ACTIVE_LAYERS.length ? "on" : "partial");
       var drift = [];
-      if (tracked) {
+      if (desired === "on" || desired === "off") {
         ALL_WRITE_LAYERS.forEach(function (k) {
           if (k === "startup" && desired === "off") return;
-          if (layers[k] !== desired) drift.push(k);
+          if (!layerSatisfied(k, layers[k], desired)) drift.push(k);
+        });
+      } else if (layerTargetCount) {
+        Object.keys(layerTargets).forEach(function (k) {
+          if (!layerSatisfied(k, layers[k], layerTargets[k])) drift.push(k);
         });
       }
       return {
@@ -177,6 +185,8 @@
         desired: desired,
         tracked: tracked,
         layers: layers,
+        layerTargets: layerTargets,
+        layerTargetCount: layerTargetCount,
         isOn: isOn,
         activeOn: activeOn,
         activeTotal: ACTIVE_LAYERS.length,
@@ -185,7 +195,6 @@
       };
     });
   }
-
   function getApp(pkg) {
     for (var i = 0; i < state.apps.length; i++) {
       if (state.apps[i].pkg === pkg) return state.apps[i];
@@ -522,15 +531,23 @@
         });
       });
     });
-    chain.then(function () {
+    function verifyAfterSave(attempt) {
       return loadAll().then(function () {
-        if (failed) {
-          toast("保存失败：" + shortErr(failed));
-        } else {
-          var bad = verifyTargets(targets);
-          if (bad.length) toast("部分修改未生效：" + bad.slice(0, 2).join("、"));
-          else toast("已保存修改");
-        }
+        if (failed) return [];
+        var bad = verifyTargets(targets);
+        if (!bad.length || attempt >= 5) return bad;
+        return new Promise(function (resolve) { setTimeout(resolve, 200); }).then(function () {
+          return verifyAfterSave(attempt + 1);
+        });
+      });
+    }
+    chain.then(function () {
+      if (failed) {
+        return loadAll().then(function () { toast("保存失败：" + shortErr(failed)); });
+      }
+      return verifyAfterSave(0).then(function (bad) {
+        if (bad.length) toast("部分修改未生效：" + bad.slice(0, 2).join("、"));
+        else toast("已保存修改");
       });
     }).then(function () { setBusy(-1); });
   }
@@ -586,7 +603,8 @@
     if (!app) return;
     var actualLabel = app.actual === "on" ? "已放行" : app.actual === "partial" ? "部分放行" : "未放行";
     var html = '<div class="detail-head"><span class="avatar">' + esc(String(app.label || pkg).slice(0, 1)) + '</span><div><div class="row-title" style="font-size:18px">' + esc(app.label || pkg) + '</div><div class="detail-pkg">' + esc(pkg) + ' · ' + (app.isSystem ? "系统应用" : "用户应用") + '</div></div></div>';
-    html += '<div class="metrics" style="margin-top:12px;padding-top:12px"><div class="metric"><div class="num" style="font-size:16px">' + (app.desired === "unset" ? "未设置" : (app.desired === "on" ? "放行" : "冻结")) + '</div><div class="lbl">目标状态</div></div>' +
+    var targetLabel = app.desired === "unset" ? (app.layerTargetCount ? "逐层" : "未设置") : (app.desired === "on" ? "放行" : "冻结");
+    html += '<div class="metrics" style="margin-top:12px;padding-top:12px"><div class="metric"><div class="num" style="font-size:16px">' + targetLabel + '</div><div class="lbl">目标状态</div></div>' +
       '<div class="metric"><div class="num" style="font-size:16px">' + actualLabel + '</div><div class="lbl">当前状态</div></div>' +
       '<div class="metric"><div class="num" style="font-size:16px">' + app.drift.length + '</div><div class="lbl">漂移层</div></div></div>';
     html += '<div class="fcm-card"><div class="fcm-head"><span class="row-title" style="font-size:15px">FCM 推送模板</span><span class="tag info">最小</span></div>' +
@@ -606,7 +624,7 @@
       html += '</div>';
     });
     html += '</div>';
-    html += '<p class="notice">勾选只改界面；点「保存修改」后才写入。单独改层会移除该应用的整包目标，避免「立即收敛」覆盖逐层设置。</p>';
+    html += '<p class="notice">勾选只改界面；点「保存修改」后才写入。单独改层会保存逐层目标，重启或漂移后会按该目标自动收敛。</p>';
     var buttons = [];
     if (state.pending[pkg]) {
       buttons.push({ label: "取消修改", cls: "ghost", act: function () { discardAppPending(pkg); openDetail(pkg); } });
@@ -880,7 +898,7 @@
   }
   function demo() {
     state.ui = {
-      schema: "bwl.ui/1", version: "0.4.0", safeMode: false, safeModeReason: "", touched: false, touchedNote: "",
+      schema: "bwl.ui/1", version: "0.4.1", safeMode: false, safeModeReason: "", touched: false, touchedNote: "",
       channel: "dumpsys", watcher: { running: true, mode: "inotify", pid: 1 },
       lastWrite: { ts: 0, file: "", sha256: "" }, backups: [{ id: "orig", ts: 0, files: 9 }], desired: {},
       layers: LAYERS_ORDER.map(function (id) { return { id: id, ok: true, readOnly: id === "invalid" || id === "rompreset" }; }),

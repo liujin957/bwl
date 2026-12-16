@@ -1,5 +1,5 @@
 use crate::util::{self, Json};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -536,12 +536,12 @@ fn doctor_report(pairs: &[(String, String)]) -> (String, i32) {
         bad = true;
     }
     let desired_path = format!("{}/state/desired.json", data);
-    if Path::new(&desired_path).is_file() {
-        if !util::desired_pairs().is_empty() {
+    let layer_tsv = format!("{}/state/desired-layers.tsv", data);
+    if Path::new(&desired_path).is_file() || Path::new(&layer_tsv).is_file() {
+        if !util::desired_pairs().is_empty() || !util::desired_layer_pairs().is_empty() {
             out.push_str("ok    state/desired.json parsed\n");
         } else {
-            out.push_str("FAIL  state/desired.json has no usable entries\n");
-            bad = true;
+            out.push_str("warn  state/desired targets empty\n");
         }
     } else {
         out.push_str("warn  state/desired.json absent\n");
@@ -873,6 +873,23 @@ fn ui_document() -> String {
         ));
     }
 
+    let mut layer_desired_json = String::new();
+    {
+        let mut lmap: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        for (p, l, d) in util::desired_layer_pairs() { lmap.entry(p).or_default().push((l, d)); }
+        let mut fi = true;
+        for (p, vals) in &lmap {
+            if !fi { layer_desired_json.push(','); }
+            fi = false;
+            layer_desired_json.push_str(&format!("\"{}\":{{", util::json_escape(p)));
+            for (j, (l, d)) in vals.iter().enumerate() {
+                if j > 0 { layer_desired_json.push(','); }
+                layer_desired_json.push_str(&format!("\"{}\":\"{}\"", l, d));
+            }
+            layer_desired_json.push('}');
+        }
+    }
+
     let mut layers_json = String::new();
     for (i, id) in util::LAYER_IDS.iter().enumerate() {
         if i > 0 {
@@ -990,6 +1007,7 @@ fn ui_document() -> String {
     ));
     out.push_str(&format!("  \"backups\": [{}],\n", backups_json));
     out.push_str(&format!("  \"desired\": {{{}}},\n", desired_json));
+    out.push_str(&format!("  \"layerDesired\": {{{}}},\n", layer_desired_json));
     out.push_str(&format!("  \"profiles\": {},\n", json_to_string(&profiles)));
     out.push_str(&format!("  \"layers\": [{}],\n", layers_json));
     out.push_str(&format!("  \"packages\": {{{}}},\n", packages_json));

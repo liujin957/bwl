@@ -433,8 +433,8 @@ else
 fi
 
 # (d) 开机后一次收敛：覆盖 watcher 启动前系统已经改写的漂移。
-# 只处理 state/desired.json 里的整包目标；没有 desired 时不做任何事。
-if [ -f "$BWL_DATA/state/desired.json" ] && command -v bwl_apply_once >/dev/null 2>&1; then
+# 处理整包目标（desired.json）和逐层目标（desired-layers.tsv）；两者都无时不做任何事。
+if { [ -f "$BWL_DATA/state/desired.json" ] || [ -f "$BWL_DATA/state/desired-layers.tsv" ]; } && command -v bwl_apply_once >/dev/null 2>&1; then
   bwl_apply_once "boot"
 fi
 

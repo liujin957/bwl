@@ -45,8 +45,8 @@ bwl_ui "- bwl 安装快照已建立：$BWL_DATA/install-backup（$_snap_n 个文
 bwl_ui "- 卸载本模块时会自动按此快照恢复八层白名单文件"
 
 # 3) 提示（不改系统状态）
-if [ -f "$BWL_DATA/state/desired.json" ]; then
-  bwl_ui "- 注意：检测到旧的 desired.json，模块保留了你之前的期望状态"
+if [ -f "$BWL_DATA/state/desired.json" ] || [ -f "$BWL_DATA/state/desired-layers.tsv" ]; then
+  bwl_ui "- 注意：检测到旧的 desired 状态（整包或逐层目标），模块保留了你之前的期望状态"
 fi
 if [ -f "$BWL_DATA/state/safe-mode" ]; then
   bwl_ui "- 注意：safe-mode 处于置位状态（$BWL_DATA/state/safe-mode），重装后仍会停写；需要写入请先 bwl safe-mode off 或执行 safe-mode/off.sh"

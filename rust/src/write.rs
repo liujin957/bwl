@@ -3,6 +3,7 @@ use std::env;
 use std::fs;
 use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -706,10 +707,52 @@ fn log_msg(level: &str, msg: &str, dry: bool) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum DesiredMode { Update, Remove }
-fn commit_desired(mode: DesiredMode, pkgs: &[String], dir: &str) -> Result<(), String> {
-    if mode == DesiredMode::Remove { return desired_remove(pkgs); }
-    desired_update(pkgs, dir)
+enum DesiredMode { Keep, Update, Layer }
+fn commit_desired(mode: DesiredMode, pkgs: &[String], dir: &str, layer_dirs: Option<&[(String, String)]>) -> Result<(), String> {
+    match mode {
+        DesiredMode::Keep => Ok(()),
+        DesiredMode::Layer => desired_layer_update(pkgs, layer_dirs.unwrap_or(&[])),
+        DesiredMode::Update => desired_update(pkgs, dir),
+    }
+}
+fn write_layer_targets(map: &BTreeMap<(String, String), String>) -> Result<(), String> {
+    let state = format!("{}/state", util::data_dir());
+    fs::create_dir_all(&state).map_err(|e| format!("无法创建 {}：{}", state, e))?;
+    let mut content = String::new();
+    for ((p, l), d) in map {
+        content.push_str(p); content.push('\t'); content.push_str(l); content.push('\t'); content.push_str(d); content.push('\n');
+    }
+    write_file_sync(&format!("{}/desired-layers.tsv", state), content.as_bytes())
+}
+fn desired_layer_map() -> BTreeMap<(String, String), String> {
+    let mut map: BTreeMap<(String, String), String> = BTreeMap::new();
+    for (p, l, d) in util::desired_layer_pairs() { map.insert((p, l), d); }
+    map
+}
+fn desired_layer_clear(pkgs: &[String]) -> Result<(), String> {
+    if util::desired_layer_pairs().is_empty() { return Ok(()); }
+    let mut map = desired_layer_map();
+    map.retain(|(p, _), _| !pkgs.iter().any(|x| x == p));
+    write_layer_targets(&map)
+}
+fn desired_layer_record(pkgs: &[String], dirs: &[(String, String)]) -> Result<(), String> {
+    let mut map = desired_layer_map();
+    let mut specs: Vec<(&str, &str)> = Vec::new();
+    for (l, d) in dirs {
+        if !matches!(l.as_str(), "doze"|"optstatus"|"allowprohibit"|"oplusdoze"|"startnotify"|"startup") { continue; }
+        if !matches!(d.as_str(), "on"|"off") { continue; }
+        if l == "startup" && d == "off" { continue; }
+        specs.push((l.as_str(), d.as_str()));
+    }
+    for p in pkgs {
+        for (l, _) in &specs { map.remove(&(p.clone(), l.to_string())); }
+        for (l, d) in &specs { map.insert((p.clone(), l.to_string()), d.to_string()); }
+    }
+    write_layer_targets(&map)
+}
+fn desired_layer_update(pkgs: &[String], dirs: &[(String, String)]) -> Result<(), String> {
+    desired_remove(pkgs)?;
+    desired_layer_record(pkgs, dirs)
 }
 fn desired_update(pkgs: &[String], dir: &str) -> Result<(), String> {
     let state = format!("{}/state", util::data_dir());
@@ -734,7 +777,8 @@ fn desired_update(pkgs: &[String], dir: &str) -> Result<(), String> {
         content.push('"'); content.push_str(&util::json_escape(dir)); content.push('"');
     }
     content.push_str("}}\n");
-    write_file_sync(&path, content.as_bytes())
+    write_file_sync(&path, content.as_bytes())?;
+    desired_layer_clear(pkgs)
 }
 fn desired_remove(pkgs: &[String]) -> Result<(), String> {
     let state = format!("{}/state", util::data_dir());
@@ -968,7 +1012,7 @@ fn run_write(act: &str, default_dir: &str, dry: bool, prohibit: bool, pkgs: &[St
     if !gate(act) { return 1; }
     for l in &builder.pending_logs { log_msg("WARN", l, false); }
     if builder.plans.is_empty() {
-        if let Err(e) = commit_desired(mode, pkgs, default_dir) {
+        if let Err(e) = commit_desired(mode, pkgs, default_dir, layer_dirs) {
             eprintln!("bwl: {}: {}", act, e);
             return 1;
         }
@@ -1061,7 +1105,7 @@ fn run_write(act: &str, default_dir: &str, dry: bool, prohibit: bool, pkgs: &[St
         }
         return 1;
     }
-    if let Err(e) = commit_desired(mode, pkgs, default_dir) {
+    if let Err(e) = commit_desired(mode, pkgs, default_dir, layer_dirs) {
         eprintln!("bwl: 更新 desired.json 失败，回滚全部目标（{}）", e);
         if !rollback_files(&backups, &written, &dsdone, &label) {
             eprintln!("bwl: 回滚未完全成功，请人工核对");
@@ -1188,7 +1232,7 @@ pub fn cmd_layer(args: &[String]) -> i32 {
         }
         dirs.push((l.to_string(), d.to_string()));
     }
-    run_write("layer", "on", dry, true, &[pkg], Some(&dirs), allow_startup, DesiredMode::Remove)
+    run_write("layer", "on", dry, true, &[pkg], Some(&dirs), allow_startup, DesiredMode::Layer)
 }
 
 pub fn cmd_apply(args: &[String]) -> i32 {
@@ -1207,12 +1251,14 @@ pub fn cmd_apply(args: &[String]) -> i32 {
     }
     if let Some(rc) = safe_guard("apply", dry) { return rc; }
     let pairs: Vec<(String, String)> = util::desired_pairs().into_iter().filter(|(p, d)| util::pkg_valid(p) && (d == "on" || d == "off")).collect();
-    if pairs.is_empty() {
+    let layer_pairs = util::desired_layer_pairs();
+    if pairs.is_empty() && layer_pairs.is_empty() {
         println!("NOTE apply: state/desired.json 无可用条目，无需收敛");
         return 0;
     }
     let mut on_list: Vec<String> = Vec::new();
     let mut off_list: Vec<String> = Vec::new();
+    let mut layer_groups: Vec<(String, Vec<(String, String)>)> = Vec::new();
     let mut nd = 0usize;
     for (pkg, des) in &pairs {
         let mut dl = String::new();
@@ -1241,6 +1287,44 @@ pub fn cmd_apply(args: &[String]) -> i32 {
             nd += 1;
         }
     }
+    let mut layer_targets: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for (pkg, layer, dir) in &layer_pairs {
+        if pairs.iter().any(|(p, _)| p == pkg) { continue; }
+        let mut found = false;
+        for (gp, vals) in layer_targets.iter_mut() {
+            if gp == pkg { vals.push((layer.clone(), dir.clone())); found = true; break; }
+        }
+        if !found { layer_targets.push((pkg.clone(), vec![(layer.clone(), dir.clone())])); }
+    }
+    for (pkg, targets) in &layer_targets {
+        let mut specs: Vec<(String, String)> = Vec::new();
+        let mut dl = String::new();
+        for (layer, dir) in targets {
+            let st = util::layer_state(layer, pkg);
+            match layer.as_str() {
+                "startup" => {
+                    if dir != "on" { continue; }
+                    if st == "on" { continue; }
+                    if env::var("BWL_ALLOW_STARTUP_WRITE").ok().as_deref() != Some("1") {
+                        println!("WARN apply: {} startup={} 未纠正（BWL_ALLOW_STARTUP_WRITE=0）", pkg, st);
+                        continue;
+                    }
+                }
+                "optstatus" => {
+                    if st == *dir { continue; }
+                    if dir == "off" && st == "na" { continue; }
+                }
+                _ => { if st == *dir { continue; } }
+            }
+            specs.push((layer.clone(), dir.clone()));
+            if !dl.is_empty() { dl.push(' '); }
+            dl.push_str(&format!("{}={}", layer, dir));
+        }
+        if specs.is_empty() { continue; }
+        println!("DRIFT {} layers={}", pkg, dl);
+        layer_groups.push((pkg.clone(), specs));
+        nd += 1;
+    }
     println!("APPLY {} package(s) drifted", nd);
     if nd == 0 {
         if !dry {
@@ -1255,6 +1339,11 @@ pub fn cmd_apply(args: &[String]) -> i32 {
     }
     if rc == 0 && !off_list.is_empty() {
         if run_write("apply", "off", dry, true, &off_list, None, false, DesiredMode::Update) != 0 { rc = 1; }
+    }
+    if rc == 0 && !layer_groups.is_empty() {
+        for (pkg, specs) in &layer_groups {
+            if run_write("apply", "on", dry, true, &[pkg.clone()], Some(specs), false, DesiredMode::Keep) != 0 { rc = 1; break; }
+        }
     }
     if rc != 0 { return 1; }
     if dry {

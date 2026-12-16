@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "0.4.0";
+pub const VERSION: &str = "0.4.1";
 pub const LAYER_IDS: [&str; 8] = ["doze","invalid","optstatus","allowprohibit","oplusdoze","startnotify","startup","rompreset"];
 
 extern "C" {
@@ -353,6 +353,22 @@ pub fn desired_pairs() -> Vec<(String, String)> {
         }
     } else if let Json::Obj(m) = &root {
         for (k,v) in m { if let Some(s) = v.as_str() { if k.contains('.') { add(k.clone(), s.to_string()); } } }
+    }
+    out
+}
+
+pub fn desired_layer_pairs() -> Vec<(String, String, String)> {
+    let path = format!("{}/state/desired-layers.tsv", data_dir());
+    let text = match fs::read_to_string(&path) { Ok(t) => t, Err(_) => return Vec::new() };
+    let mut out: Vec<(String, String, String)> = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim_end_matches('\r');
+        if line.trim().is_empty() || line.starts_with('#') { continue; }
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() < 3 { continue; }
+        let p = parts[0].trim(); let l = parts[1].trim(); let d = parts[2].trim();
+        if !pkg_valid(p) || !matches!(l, "doze"|"optstatus"|"allowprohibit"|"oplusdoze"|"startnotify"|"startup") || !matches!(d, "on"|"off") { continue; }
+        if !out.iter().any(|(x, y, _)| x == p && y == l) { out.push((p.to_string(), l.to_string(), d.to_string())); }
     }
     out
 }

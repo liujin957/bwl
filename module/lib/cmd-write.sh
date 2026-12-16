@@ -72,7 +72,7 @@ _cw_usage() {
   case "${1:-}" in
     apply)
       printf 'usage: bwl apply [--dry-run]\n'
-      printf '  按 state/desired.json 收敛，只纠正漂移包\n' ;;
+      printf '  按 state/desired.json 与 state/desired-layers.tsv 收敛，只纠正漂移包\n' ;;
     freeze|unfreeze)
       printf 'usage: bwl %s [--dry-run] [pkg...]\n' "$1"
       printf '  不带包名时作用于 state/desired.json 里的全部包\n' ;;
@@ -520,6 +520,7 @@ _cw_desired_update() {
   done
   printf '}}\n' >>"$_cw_du_new" || return 1
   cat "$_cw_du_new" >"$_cw_du_file" || return 1
+  _cw_desired_layer_clear || return 1
   sync
   return 0
 }
@@ -554,12 +555,77 @@ _cw_desired_remove() {
   return 0
 }
 
-_cw_desired_commit() {
-  if [ "${_CW_DESIRED_MODE:-update}" = remove ]; then
-    _cw_desired_remove
-  else
-    _cw_desired_update
+# _cw_desired_layer_clear：移除本次 _cw_pkgs 在 desired-layers.tsv 的逐层目标
+_cw_desired_layer_clear() {
+  _cwl_file="$BWL_DATA/state/desired-layers.tsv"
+  [ -f "$_cwl_file" ] || return 0
+  _cwl_new="$_cw_work/layers.new"
+  _cwl_ex="$_cw_work/layers.exclude"
+  : >"$_cwl_ex" || return 1
+  for _cwl_p in $_cw_pkgs; do
+    printf '%s\n' "$_cwl_p" >>"$_cwl_ex" || return 1
+  done
+  _cwl_tab=$(printf '\t')
+  awk -F "$_cwl_tab" 'NR==FNR { skip[$1]=1; next } !($1 in skip) { print }' "$_cwl_ex" "$_cwl_file" >"$_cwl_new" || return 1
+  LC_ALL=C sort -u "$_cwl_new" >"$_cw_work/layers.sorted" 2>/dev/null || { _cw_err "无法整理逐层目标"; return 1; }
+  cat "$_cw_work/layers.sorted" >"$_cwl_file" || return 1
+  return 0
+}
+
+# _cw_desired_layer_record：把本次 _CW_LAYER_DIRS 合并进 desired-layers.tsv（保留同包其它层目标）
+_cw_desired_layer_record() {
+  _cwl_file="$BWL_DATA/state/desired-layers.tsv"
+  _cwl_new="$_cw_work/layers.new"
+  _cwl_keys="$_cw_work/layers.keys"
+  mkdir -p -- "$BWL_DATA/state" 2>/dev/null || { _cw_err "无法创建 $BWL_DATA/state"; return 1; }
+  : >"$_cwl_new" || return 1
+  : >"$_cwl_keys" || return 1
+  for _cwl_p in $_cw_pkgs; do
+    for _cwl_s in ${_CW_LAYER_DIRS:-}; do
+      _cwl_l=${_cwl_s%%=*}
+      _cwl_d=${_cwl_s#*=}
+      case "$_cwl_l" in doze|optstatus|allowprohibit|oplusdoze|startnotify|startup) ;; *) continue ;; esac
+      case "$_cwl_d" in on|off) ;; *) continue ;; esac
+      [ "$_cwl_l" = startup ] && [ "$_cwl_d" = off ] && continue
+      printf '%s|%s\n' "$_cwl_p" "$_cwl_l" >>"$_cwl_keys" || return 1
+    done
+  done
+  _cwl_tab=$(printf '\t')
+  if [ -f "$_cwl_file" ]; then
+    if [ -s "$_cwl_keys" ]; then
+      awk -F "$_cwl_tab" 'NR==FNR { skip[$1]=1; next } { k=$1 "|" $2; if (!(k in skip)) print }' "$_cwl_keys" "$_cwl_file" >"$_cwl_new" || return 1
+    else
+      cat "$_cwl_file" >"$_cwl_new" || return 1
+    fi
   fi
+  for _cwl_p in $_cw_pkgs; do
+    for _cwl_s in ${_CW_LAYER_DIRS:-}; do
+      _cwl_l=${_cwl_s%%=*}
+      _cwl_d=${_cwl_s#*=}
+      case "$_cwl_l" in doze|optstatus|allowprohibit|oplusdoze|startnotify|startup) ;; *) continue ;; esac
+      case "$_cwl_d" in on|off) ;; *) continue ;; esac
+      [ "$_cwl_l" = startup ] && [ "$_cwl_d" = off ] && continue
+      printf '%s\t%s\t%s\n' "$_cwl_p" "$_cwl_l" "$_cwl_d" >>"$_cwl_new" || return 1
+    done
+  done
+  LC_ALL=C sort -u "$_cwl_new" >"$_cw_work/layers.sorted" || return 1
+  cat "$_cw_work/layers.sorted" >"$_cwl_file" || return 1
+  sync
+  return 0
+}
+
+_cw_desired_layer_update() {
+  _cw_desired_remove || return 1
+  _cw_desired_layer_record || return 1
+}
+
+_cw_desired_commit() {
+  case "${_CW_DESIRED_MODE:-update}" in
+    keep) return 0 ;;
+    remove) _cw_desired_remove ;;
+    layer) _cw_desired_layer_update ;;
+    *) _cw_desired_update ;;
+  esac
 }
 
 # _cw_layer_dir <layer> -> on/off for layer mode; returns 1 when not selected
@@ -984,7 +1050,7 @@ cmd_unfreeze() { _cw_main unfreeze "$@"; }
 _cw_layer_usage() {
   printf 'usage: bwl layer <pkg> <layer>=<on|off> [<layer>=<on|off> ...] [--dry-run]\n'
   printf '  只写指定层；可写层：allowprohibit oplusdoze doze optstatus startnotify startup\n'
-  printf '  会移除该包在 state/desired.json 的整包目标，避免 bwl apply 覆盖逐层设置\n'
+  printf '  保存逐层目标到 state/desired-layers.tsv，bwl apply 会按它收敛\n'
   printf '  --allow-startup  本次命令允许写 startup 层（仅移除 <prevent>，不新增条目）\n'
 }
 
@@ -1036,7 +1102,7 @@ cmd_layer() {
     BWL_ALLOW_STARTUP_WRITE=1
   fi
   _CW_LAYER_DIRS="${_cw_layer_norm# }"
-  _CW_DESIRED_MODE=remove
+  _CW_DESIRED_MODE=layer
   _cw_act=layer
   _cw_dir=on
   _cw_mkwork "$_cw_dry" || return 1
@@ -1069,10 +1135,12 @@ cmd_apply() {
   if [ "$_cw_sg_rc" = 1 ]; then return 1; fi
   if [ "$_cw_sg_rc" = 2 ]; then return 0; fi
   _cw_pairs=$(bwl_desired_pairs 2>/dev/null) || _cw_pairs=
-  if [ -z "$_cw_pairs" ]; then
+  _cw_lpairs=$(bwl_desired_layer_pairs 2>/dev/null) || _cw_lpairs=
+  if [ -z "$_cw_pairs" ] && [ -z "$_cw_lpairs" ]; then
     printf 'NOTE apply: state/desired.json 无可用条目，无需收敛\n'
     return 0
   fi
+  _cw_lspecs=""
   _cw_seen=$(mktemp "${TMPDIR:-/tmp}/bwl-apply.XXXXXX" 2>/dev/null) || _cw_seen=/dev/null
   _cw_on_list=
   _cw_off_list=
@@ -1118,16 +1186,64 @@ cmd_apply() {
 $_cw_pairs
 EOF
   rm -f -- "$_cw_seen"
+  if [ -n "$_cw_lpairs" ]; then
+    _cw_lspecs=$(mktemp "${TMPDIR:-/tmp}/bwl-apply-layer.XXXXXX" 2>/dev/null) || { _cw_err "无法创建临时文件"; return 1; }
+    _cw_lptmp=$(mktemp "${TMPDIR:-/tmp}/bwl-apply-lp.XXXXXX" 2>/dev/null) || { rm -f "$_cw_lspecs"; _cw_err "无法创建临时文件"; return 1; }
+    printf '%s\n' "$_cw_lpairs" | LC_ALL=C sort >"$_cw_lptmp" || { rm -f "$_cw_lspecs" "$_cw_lptmp"; return 1; }
+    _cw_lp_cur=""
+    _cw_lp_dl=""
+    _cw_lp_spec=""
+    _cw_lp_has=0
+    while IFS=' ' read -r _cw_lp_p _cw_lp_l _cw_lp_d; do
+      [ -n "$_cw_lp_p" ] || continue
+      if [ "$_cw_lp_p" != "$_cw_lp_cur" ]; then
+        if [ -n "$_cw_lp_cur" ] && [ "$_cw_lp_has" = 1 ]; then
+          printf 'DRIFT %s layers=%s\n' "$_cw_lp_cur" "${_cw_lp_dl# }"
+          printf '%s|%s\n' "$_cw_lp_cur" "${_cw_lp_spec# }" >>"$_cw_lspecs"
+          _cw_nd=$((_cw_nd + 1))
+        fi
+        _cw_lp_cur=$_cw_lp_p
+        _cw_lp_dl=""
+        _cw_lp_spec=""
+        _cw_lp_has=0
+      fi
+      _cw_st=$(bwl_layer_state "$_cw_lp_l" "$_cw_lp_p")
+      case "$_cw_lp_l" in
+        startup)
+          [ "$_cw_lp_d" = on ] || continue
+          [ "$_cw_st" = on ] && continue
+          if [ "${BWL_ALLOW_STARTUP_WRITE:-0}" != 1 ]; then
+            printf 'WARN apply: %s startup=%s 未纠正（BWL_ALLOW_STARTUP_WRITE=0）\n' "$_cw_lp_p" "$_cw_st"
+            continue
+          fi ;;
+        optstatus)
+          [ "$_cw_st" = "$_cw_lp_d" ] && continue
+          if [ "$_cw_lp_d" = off ] && [ "$_cw_st" = na ]; then continue; fi ;;
+        *)
+          [ "$_cw_st" = "$_cw_lp_d" ] && continue ;;
+      esac
+      _cw_lp_dl="$_cw_lp_dl $_cw_lp_l=$_cw_lp_d"
+      _cw_lp_spec="$_cw_lp_spec $_cw_lp_l=$_cw_lp_d"
+      _cw_lp_has=1
+    done <"$_cw_lptmp"
+    if [ -n "$_cw_lp_cur" ] && [ "$_cw_lp_has" = 1 ]; then
+      printf 'DRIFT %s layers=%s\n' "$_cw_lp_cur" "${_cw_lp_dl# }"
+      printf '%s|%s\n' "$_cw_lp_cur" "${_cw_lp_spec# }" >>"$_cw_lspecs"
+      _cw_nd=$((_cw_nd + 1))
+    fi
+    rm -f -- "$_cw_lptmp"
+  fi
   printf 'APPLY %s package(s) drifted\n' "$_cw_nd"
   if [ "$_cw_nd" -eq 0 ]; then
     if [ "$_cw_dry" != 1 ]; then
       _cw_act=apply
-      _cw_gate || return 1
+      _cw_gate || { if [ -n "$_cw_lspecs" ]; then rm -f -- "$_cw_lspecs"; fi; return 1; }
     fi
+    if [ -n "$_cw_lspecs" ]; then rm -f -- "$_cw_lspecs"; fi
     printf 'OK apply: 0 package(s) drifted; nothing to do\n'
     return 0
   fi
-  _cw_mkwork "$_cw_dry" || return 1
+  _cw_mkwork "$_cw_dry" || { if [ -n "$_cw_lspecs" ]; then rm -f -- "$_cw_lspecs"; fi; return 1; }
   _cw_rc=0
   if [ -n "$_cw_on_list" ]; then
     _cw_run apply on "$_cw_dry" 1 "$_cw_on_list" || _cw_rc=1
@@ -1135,6 +1251,17 @@ EOF
   if [ "$_cw_rc" = 0 ] && [ -n "$_cw_off_list" ]; then
     _cw_run apply off "$_cw_dry" 1 "$_cw_off_list" || _cw_rc=1
   fi
+  if [ "$_cw_rc" = 0 ] && [ -n "$_cw_lspecs" ] && [ -s "$_cw_lspecs" ]; then
+    while IFS='|' read -r _cw_lp_p _cw_lp_specs; do
+      [ -n "$_cw_lp_p" ] || continue
+      _CW_LAYER_DIRS="$_cw_lp_specs"
+      _CW_DESIRED_MODE=keep
+      _cw_run apply on "$_cw_dry" 1 "$_cw_lp_p" || { _cw_rc=1; break; }
+    done <"$_cw_lspecs"
+  fi
+  _CW_LAYER_DIRS=""
+  _CW_DESIRED_MODE=update
+  if [ -n "$_cw_lspecs" ]; then rm -f -- "$_cw_lspecs"; fi
   _cw_rmwork
   [ "$_cw_rc" = 0 ] || return 1
   if [ "$_cw_dry" = 1 ]; then

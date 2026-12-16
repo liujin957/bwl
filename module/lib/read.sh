@@ -56,6 +56,43 @@ bwl_desired_pairs() {
     }'
 }
 
+
+# bwl_desired_layer_pairs -> "<pkg> <layer> <on|off>" lines from
+# state/desired-layers.tsv (per-layer persistent targets written by bwl layer).
+bwl_desired_layer_pairs() {
+  _bdl_file="$BWL_DATA/state/desired-layers.tsv"
+  [ -f "$_bdl_file" ] || return 0
+  _bdl_tab=$(printf '\t')
+  tr -d '\r' <"$_bdl_file" | while IFS="$_bdl_tab" read -r _bdl_p _bdl_l _bdl_d _bdl_rest; do
+    [ -n "$_bdl_p" ] || continue
+    case "$_bdl_p" in '#'*) continue ;; esac
+    bwl_pkg_valid "$_bdl_p" || continue
+    case "$_bdl_l" in
+      doze|optstatus|allowprohibit|oplusdoze|startnotify|startup) ;;
+      *) continue ;;
+    esac
+    case "$_bdl_d" in on|off) ;; *) continue ;; esac
+    printf '%s %s %s\n' "$_bdl_p" "$_bdl_l" "$_bdl_d"
+  done
+}
+
+# _bwl_desired_layer_json -> JSON object fragment {"pkg":{"layer":"on|off"}}
+_bwl_desired_layer_json() {
+  bwl_desired_layer_pairs 2>/dev/null | LC_ALL=C sort | awk -F' ' '
+    {
+      if ($1 != cur) {
+        if (cur != "") printf "},";
+        printf "\"%s\":{", $1
+        cur = $1; first = 1
+      }
+      if (!first) printf ","
+      first = 0
+      printf "\"%s\":\"%s\"", $2, $3
+    }
+    END { if (cur != "") printf "}" }
+  '
+}
+
 # bwl_touched_state -> "true|<note>" or "false|" (read-only).
 # Compares owner/group/mode/SELinux label of every file listed in
 # $BWL_DATA/backups/orig/manifest.tsv against the current state. The inode
@@ -693,12 +730,11 @@ _bwl_doctor_report() {
     printf 'FAIL  systemStateTouched: %s\n' "$_dr_note"
     _dr_bad=1
   fi
-  if [ -f "$BWL_DATA/state/desired.json" ]; then
-    if [ -n "$(bwl_desired_pairs)" ]; then
+  if [ -f "$BWL_DATA/state/desired.json" ] || [ -f "$BWL_DATA/state/desired-layers.tsv" ]; then
+    if [ -n "$(bwl_desired_pairs)" ] || [ -n "$(bwl_desired_layer_pairs)" ]; then
       printf 'ok    state/desired.json parsed\n'
     else
-      printf 'FAIL  state/desired.json has no usable entries\n'
-      _dr_bad=1
+      printf 'warn  state/desired targets empty\n'
     fi
   else
     printf 'warn  state/desired.json absent\n'
@@ -963,6 +999,8 @@ $(bwl_desired_pairs 2>/dev/null)
 EOF_UI
   fi
   printf '},\n'
+
+  printf '  "layerDesired": {%s},\n' "$(_bwl_desired_layer_json)"
 
   printf '  "profiles": %s,\n' "$(_bwl_ui_profiles_json)"
 

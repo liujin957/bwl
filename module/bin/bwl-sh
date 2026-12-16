@@ -1,0 +1,115 @@
+#!/system/bin/sh
+# bwl - battery whitelist lock dispatcher (KernelSU module, toybox sh).
+#
+# Usage: bwl [--dry-run] <subcommand> [args...]
+#
+# Always sources lib/common.sh and lib/read.sh, then sources lib/cmd-write.sh,
+# lib/cmd-restore.sh and lib/cmd-watch.sh when they exist. A subcommand maps
+# to cmd_<name with '-' replaced by '_'>; a known subcommand whose handler is
+# missing prints "not implemented" and exits 2, an unknown subcommand exits 2
+# as well. Every subcommand accepts --dry-run.
+
+_bwl_self=$0
+_bwl_dir=$(dirname "$_bwl_self")
+
+# Prefer the module tree this script lives in (offline runs); fall back to the
+# contract default when nothing usable is next to us.
+if [ -z "${BWL_MODULE:-}" ] || [ ! -f "${BWL_MODULE}/lib/common.sh" ]; then
+  if [ -f "$_bwl_dir/../lib/common.sh" ]; then
+    BWL_MODULE=$(cd "$_bwl_dir/.." && pwd)
+  fi
+fi
+: "${BWL_MODULE:=/data/adb/modules/bwl}"
+export BWL_MODULE
+
+BWL_SUBCOMMANDS="status doctor layers ui on off apply freeze unfreeze layer backup list restore revert-all watch profile"
+
+bwl_usage() {
+  cat <<'USAGE'
+usage: bwl [--dry-run] <subcommand> [args...]
+
+read-only:
+  status [--json] [pkg...]   current state of the eight layers
+  doctor                     read-only health report
+  layers                     list the eight layers and their paths
+
+write (implemented by lib/cmd-write.sh, lib/cmd-restore.sh, lib/cmd-watch.sh):
+  on off apply freeze unfreeze | layer <pkg> <layer>=<on|off>... | backup list restore revert-all | watch profile
+
+options:
+  --dry-run   compute only, write nothing (every subcommand accepts it)
+  -h, --help  this text
+  -V, --version
+USAGE
+}
+
+if [ ! -f "$BWL_MODULE/lib/common.sh" ]; then
+  printf 'bwl: cannot find lib/common.sh under %s\n' "$BWL_MODULE" >&2
+  exit 2
+fi
+. "$BWL_MODULE/lib/common.sh" || exit 2
+if [ ! -f "$BWL_MODULE/lib/read.sh" ]; then
+  printf 'bwl: cannot find lib/read.sh under %s\n' "$BWL_MODULE" >&2
+  exit 2
+fi
+. "$BWL_MODULE/lib/read.sh" || exit 2
+for _bwl_opt in cmd-write.sh cmd-restore.sh cmd-watch.sh; do
+  if [ -f "$BWL_MODULE/lib/$_bwl_opt" ]; then
+    . "$BWL_MODULE/lib/$_bwl_opt"
+  fi
+done
+
+# leading global options
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dry-run) BWL_DRY_RUN=1; export BWL_DRY_RUN; shift ;;
+    -h|--help|help) bwl_usage; exit 0 ;;
+    -V|--version|version) printf 'bwl %s\n' "$BWL_VERSION"; exit 0 ;;
+    -*) printf 'bwl: unknown option: %s\n' "$1" >&2; bwl_usage >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+if [ "$#" -lt 1 ]; then
+  bwl_usage >&2
+  exit 2
+fi
+
+# --dry-run may also follow the subcommand
+for _bwl_a in "$@"; do
+  case "$_bwl_a" in
+    --dry-run) BWL_DRY_RUN=1; export BWL_DRY_RUN ;;
+  esac
+done
+
+_bwl_cmd=$1
+shift
+
+case "$_bwl_cmd" in
+  *[!a-z0-9-]*)
+    printf 'bwl: unknown subcommand: %s\n' "$_bwl_cmd" >&2
+    bwl_usage >&2
+    exit 2 ;;
+esac
+
+_bwl_fn="cmd_$(printf '%s' "$_bwl_cmd" | tr '-' '_')"
+
+if type "$_bwl_fn" >/dev/null 2>&1; then
+  "$_bwl_fn" "$@"
+  exit $?
+fi
+
+_bwl_known=0
+for _bwl_k in $BWL_SUBCOMMANDS; do
+  if [ "$_bwl_k" = "$_bwl_cmd" ]; then
+    _bwl_known=1
+  fi
+done
+
+if [ "$_bwl_known" = 1 ]; then
+  printf 'bwl: %s: not implemented\n' "$_bwl_cmd"
+else
+  printf 'bwl: unknown subcommand: %s\n' "$_bwl_cmd" >&2
+  bwl_usage >&2
+fi
+exit 2

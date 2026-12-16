@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#FAFAF9">
+<title>电池白名单锁</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<div class="progress" aria-hidden="true"></div>
+<div class="app">
+  <header class="topbar">
+    <div>
+      <h1>电池白名单锁</h1>
+      <p id="sub">正在读取…</p>
+    </div>
+    <span class="chip" id="guard-chip"><span class="dot"></span><span id="guard-text">读取中</span></span>
+  </header>
+
+  <main class="page active" id="page-apps">
+    <section class="card hero">
+      <div class="hero-eyebrow"><span class="pulse" id="hero-pulse"></span><span id="hero-kicker">正在读取状态</span></div>
+      <div class="hero-title" id="hero-title">电池白名单锁</div>
+      <div class="hero-sub" id="hero-sub">…</div>
+      <div class="metrics">
+        <div class="metric"><div class="num" id="m-tracked">–</div><div class="lbl">应用总数</div></div>
+        <div class="metric"><div class="num" id="m-allow">–</div><div class="lbl">已放行</div></div>
+        <div class="metric"><div class="num" id="m-freeze">–</div><div class="lbl">未放行</div></div>
+      </div>
+      <div class="row">
+        <button class="btn" id="btn-apply" type="button">立即收敛</button>
+        <button class="btn ghost" id="btn-doctor" type="button">健康检查</button>
+      </div>
+    </section>
+
+
+    <div class="search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.2-3.2"/></svg>
+      <input id="search" type="search" placeholder="搜索应用或包名" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="chips" id="chips">
+      <button class="chip-btn active" data-f="all" type="button">全部</button>
+      <button class="chip-btn" data-f="on" type="button">已放行</button>
+      <button class="chip-btn" data-f="off" type="button">已冻结</button>
+      <button class="chip-btn" data-f="tracked" type="button">已纳入</button>
+    </div>
+    <label class="sys-toggle"><input type="checkbox" id="show-sys"><span>显示系统应用</span></label>
+    <div class="card" id="app-list"></div>
+    <p class="notice" id="app-note">开关表示当前是否在电池白名单中，修改先在界面暂存，点「保存修改」后才写入。</p>
+    <div id="demo-banner"></div>
+  </main>
+
+  <main class="page" id="page-protect">
+    <section class="sec">
+      <div class="sec-title">守护</div>
+      <div class="card">
+        <div class="split"><div><div class="t">漂移监听</div><div class="s" id="p-watcher-sub">…</div></div><button class="btn small ghost" id="p-watch-btn" type="button">…</button></div>
+        <div class="split"><div><div class="t">安全模式</div><div class="s" id="p-safe-sub">开启后停止全部写入并停掉监听</div></div>
+          <label class="switch" id="p-safe-wrap"><input type="checkbox" id="p-safe"><span class="track"><span class="knob"></span></span></label></div>
+        <div class="split"><div><div class="t">系统基线</div><div class="s" id="p-touched-sub">…</div></div><span class="tag" id="p-touched-tag">…</span></div>
+        <div class="split"><div><div class="t">生效通道</div><div class="s" id="p-channel-sub">…</div></div></div>
+      </div>
+    </section>
+
+    <section class="sec">
+      <div class="sec-title">备份与恢复</div>
+      <div class="card">
+        <div class="list-row"><span class="avatar">原</span><span class="grow"><span class="row-title">安装时快照</span><span class="row-sub" id="orig-sub">读取中…</span></span></div>
+        <div class="split"><div><div class="t">立即创建快照</div><div class="s">记录当前八层的原始内容，可随时回滚</div></div><button class="btn small ghost" id="btn-backup" type="button">备份</button></div>
+        <div class="split"><div><div class="t">恢复原始快照</div><div class="s">把全部可写层改回安装时的状态</div></div><button class="btn small danger" id="btn-revert" type="button">恢复</button></div>
+      </div>
+      <p class="notice">恢复只回写文件内容，不改属主、权限与 SELinux 标签。</p>
+    </section>
+
+    <section class="sec">
+      <div class="sec-title">更多</div>
+      <div class="card">
+        <div class="split"><div><div class="t">健康检查报告</div><div class="s">只读核对八层、基线、账本与守护</div></div><button class="btn small ghost" id="btn-doctor2" type="button">查看</button></div>
+        <div class="split"><div><div class="t">重新读取状态</div><div class="s">刷新全部应用的白名单状态</div></div><button class="btn small ghost" id="btn-refresh" type="button">刷新</button></div>
+      </div>
+    </section>
+  </main>
+
+  <main class="page" id="page-system">
+    <section class="sec">
+      <div class="sec-title">八层白名单</div>
+      <div class="card" id="layers-list"></div>
+      <p class="notice" id="layers-note">invalid 与 ROM 预置层为只读参考，工具永不写入。</p>
+    </section>
+    <section class="sec">
+      <div class="sec-title">最近写入</div>
+      <div class="card" id="last-write"></div>
+    </section>
+    <section class="sec">
+      <div class="sec-title">版本</div>
+      <div class="card" id="about"></div>
+    </section>
+  </main>
+</div>
+
+<nav class="tabbar" aria-label="主导航">
+  <button class="tab active" data-page="page-apps" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+    <span>应用</span>
+  </button>
+  <button class="tab" data-page="page-protect" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.5 6v5.5c0 4.4 3.1 7.6 7.5 9.5 4.4-1.9 7.5-5.1 7.5-9.5V6L12 3Z"/><path d="m9 12 2.2 2.2L15.2 10"/></svg>
+    <span>保护</span>
+  </button>
+  <button class="tab" data-page="page-system" type="button">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/><circle cx="17" cy="18" r="2"/></svg>
+    <span>系统</span>
+  </button>
+</nav>
+
+<div class="pending-bar" id="pending-bar" hidden>
+  <div class="pending-head">
+    <span class="pending-title" id="pending-title">已修改</span>
+    <span class="pending-hint">尚未写入</span>
+  </div>
+  <div class="pending-chips" id="pending-chips"></div>
+  <div class="pending-actions">
+    <button class="btn ghost" id="pending-cancel" type="button">取消修改</button>
+    <button class="btn" id="pending-save" type="button">保存修改</button>
+  </div>
+</div>
+<div class="sheet-backdrop" id="backdrop"></div>
+<section class="sheet" id="sheet" aria-hidden="true">
+  <div class="grabber"></div>
+  <h2 class="sheet-title" id="sheet-title"></h2>
+  <div id="sheet-body"></div>
+</section>
+<div class="toast" id="toast" role="status"></div>
+<script src="app.js"></script>
+</body>
+</html>

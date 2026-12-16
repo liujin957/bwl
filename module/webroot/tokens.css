@@ -1,0 +1,7 @@
+/* bwl WebUI 主题变量：极简白（方向 A），浅色 + 深色。 */
+:root{
+  --bg:#FAFAF9; --card:#FFFFFF; --card2:#F4F4F5; --text:#18181B; --muted:#6B6B73; --line:#E4E4E7;
+  --accent:#18181B; --accent-ink:#FFFFFF; --soft:#EFF6FF; --link:#2563EB;
+  --good:#15803D; --good-soft:#ECFDF5; --warn:#B45309; --warn-soft:#FFFBEB;
+  --danger:#DC2626; --danger-soft:#FEF2F2;
+}

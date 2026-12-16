@@ -1,0 +1,6 @@
+{
+  "profiles": [
+    {"name":"wechat","label":"微信","packages":["com.tencent.mm"]},
+    {"name":"minimal-test","label":"最小测试","packages":["com.tianqianguai.xtq"]}
+  ]
+}

@@ -748,6 +748,38 @@ _cw_post_doctor() {
   return "$_cw_pd_bad"
 }
 
+# _cw_wait_doze_dsync <dumpsys-list-file>
+# dumpsys 通道由 system_server 延迟落盘 deviceidle.xml（真机约 5 秒）。等待目标状态可见，
+# 避免写后校验/WebUI 误报漂移；超时只告警，不撤销已经成功的 dumpsys。
+_cw_wait_doze_dsync() {
+  _cwd_f=$1
+  [ -s "$_cwd_f" ] || return 0
+  if [ -n "${BWL_FIXTURES:-}" ] && [ -z "${BWL_DUMPSYS_WAIT_SECS:-}" ]; then return 0; fi
+  _cwd_s=${BWL_DUMPSYS_WAIT_SECS:-10}
+  case "$_cwd_s" in ''|*[!0-9]*) _cwd_s=10 ;; esac
+  [ "$_cwd_s" -gt 0 ] || return 0
+  _cwd_left=$((_cwd_s * 4))
+  while :; do
+    _cwd_all=1
+    while IFS='|' read -r _cwd_op _cwd_pkg; do
+      [ -n "$_cwd_pkg" ] || continue
+      case "$_cwd_op" in
+        +) _cwd_want=on ;;
+        -) _cwd_want=off ;;
+        *) continue ;;
+      esac
+      [ "$(bwl_layer_state doze "$_cwd_pkg")" = "$_cwd_want" ] || _cwd_all=0
+    done <"$_cwd_f"
+    [ "$_cwd_all" = 1 ] && return 0
+    if [ "$_cwd_left" -le 0 ]; then
+      _cw_log WARN "doze: dumpsys 已执行但 deviceidle.xml 未在 ${_cwd_s}s 内反映目标状态（继续；系统稍后落盘）"
+      return 0
+    fi
+    _cwd_left=$((_cwd_left - 1))
+    sleep 0.25 2>/dev/null || sleep 1
+  done
+}
+
 # _cw_run <act> <dir on|off> <dry 0|1> <prohibit 0|1> <pkgs>
 _cw_run() {
   _cw_act=$1; _cw_dir=$2; _cw_dry=$3; _cw_ph=$4; _cw_pkgs=$5
@@ -885,6 +917,10 @@ _cw_run() {
       _cw_log INFO "$_cw_act $_cw_layer $_cw_file $_cw_sb $_cw_sa"
     fi
   done <"$_cw_w/plan"
+
+  if [ "$_cw_fail" = 0 ] && [ -s "$_cw_w/dsdone" ]; then
+    _cw_wait_doze_dsync "$_cw_w/dsdone"
+  fi
 
   # 5) 逐文件 verify + ledger + audit
   if [ "$_cw_fail" = 0 ]; then

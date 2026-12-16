@@ -997,6 +997,26 @@ fn readonly_block() -> bool {
     }
     false
 }
+fn wait_doze_dsync(done: &[(String, String)]) {
+    if done.is_empty() { return; }
+    let has_fixtures = env::var("BWL_FIXTURES").ok().map(|v| !v.is_empty()).unwrap_or(false);
+    let wait_env = env::var("BWL_DUMPSYS_WAIT_SECS").ok().filter(|v| !v.is_empty());
+    if has_fixtures && wait_env.is_none() { return; }
+    let secs: u64 = wait_env.as_deref().unwrap_or("10").parse::<u64>().unwrap_or(10);
+    if secs == 0 { return; }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    loop {
+        let all = done.iter().all(|(op, pkg)| {
+            let want = if op == "+" { "on" } else { "off" };
+            util::layer_state("doze", pkg) == want
+        });
+        if all { return; }
+        if std::time::Instant::now() >= deadline { break; }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    log_msg("WARN", &format!("doze: dumpsys 已执行但 deviceidle.xml 未在 {}s 内反映目标状态（继续；系统稍后落盘）", secs), false);
+}
+
 fn run_write(act: &str, default_dir: &str, dry: bool, prohibit: bool, pkgs: &[String], layer_dirs: Option<&[(String, String)]>, allow_startup: bool, mode: DesiredMode) -> i32 {
     if let Some(rc) = safe_guard(act, dry) { return rc; }
     let builder = match build_plan(default_dir, pkgs, layer_dirs, prohibit, allow_startup, dry) {
@@ -1075,6 +1095,9 @@ fn run_write(act: &str, default_dir: &str, dry: bool, prohibit: bool, pkgs: &[St
         written.push(WrittenRec { file: p.file.clone(), sha_before: p.sha_before.clone() });
         println!("WROTE {} {} {} {}", p.layer, p.file, p.sha_before, p.sha_after);
         log_msg("INFO", &format!("{} {} {} {} {}", act, p.layer, p.file, p.sha_before, p.sha_after), dry);
+    }
+    if !fail && !dsdone.is_empty() {
+        wait_doze_dsync(&dsdone);
     }
     if !fail {
         for p in &builder.plans {

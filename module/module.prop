@@ -1,6 +1,6 @@
 id=bwl
 name=Battery Whitelist Lock (bwl)
-version=v0.4.1
-versionCode=11
+version=v0.4.2
+versionCode=12
 author=bwl team
 description=把分散在 8 层的电池白名单/省电状态收敛成"一个开关"。核心 CLI 为 Rust 静态二进制 bwl-rs，保留 toybox sh 回退 bwl-sh；无常驻 App；inotifyd 只读监听 + 漂移才写；safe-mode 一键停写；安装时打快照，卸载时自动恢复。

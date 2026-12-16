@@ -21,7 +21,7 @@
 : "${BWL_DRY_RUN:=0}"
 : "${BWL_NOW:=}"
 : "${BWL_READONLY:=0}"
-BWL_VERSION="0.4.1"
+BWL_VERSION="0.4.2"
 
 BWL_LAYER_IDS="doze invalid optstatus allowprohibit oplusdoze startnotify startup rompreset"
 

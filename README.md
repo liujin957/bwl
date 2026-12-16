@@ -6,7 +6,7 @@ KernelSU 模块：把分散在 8 层系统 XML 里的电池白名单、Doze、�
 
 ## 安装
 
-1. 从 `dist/bwl-v0.4.1.zip`（或 Release 页的下载链接）下载模块包。
+1. 从 `dist/bwl-v0.4.2.zip`（或 Release 页的下载链接）下载模块包。
 2. 在 KernelSU 管理器中刷入并重启。
 3. 首次启动会建立 `/data/adb/bwl/backups/orig` 原始快照；卸载时模块按安装时的快照恢复 `/data` 下的白名单文件。
 
@@ -42,6 +42,8 @@ KernelSU 模块：把分散在 8 层系统 XML 里的电池白名单、Doze、�
 | 未适配的 ROM 或未知文件格式 | 不会自动迁移或改造 XML；缺路径、缺锚点、缺基线时拒绝写入 |
 
 写入前可先用 `bwl --dry-run <命令>` 查看 `PLAN` / `SKIP` 结果，dry-run 不落盘。`bwl status`、`bwl doctor` 和 WebUI 用于只读检查。
+
+通过 dumpsys 通道修改 Doze 时，`system_server` 会延迟约 5 秒才把状态写入 `deviceidle.xml`；`bwl layer` / `on/off` / `apply` 会在写操作结束后等待文件反映目标状态（默认最多 10 秒，可用 `BWL_DUMPSYS_WAIT_SECS` 调整，设为 0 关闭），避免 WebUI 在系统落盘前误报“部分修改未生效”。
 
 整包命令 `on/off/freeze/unfreeze` 会清掉该包的逐层目标，由整包目标接管；逐层命令会移除该包的整包目标，只保留逐层目标。
 

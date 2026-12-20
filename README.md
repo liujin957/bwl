@@ -6,7 +6,7 @@ KernelSU 模块：把分散在 8 层系统 XML 里的电池白名单、Doze、�
 
 ## 安装
 
-1. 从 `dist/bwl-v0.4.2.zip`（或 Release 页的下载链接）下载模块包。
+1. 从 `dist/bwl-v0.4.3.zip`（或 Release 页的下载链接）下载模块包。
 2. 在 KernelSU 管理器中刷入并重启。
 3. 首次启动会建立 `/data/adb/bwl/backups/orig` 原始快照；卸载时模块按安装时的快照恢复 `/data` 下的白名单文件。
 

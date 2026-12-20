@@ -898,7 +898,7 @@
   }
   function demo() {
     state.ui = {
-      schema: "bwl.ui/1", version: "0.4.2", safeMode: false, safeModeReason: "", touched: false, touchedNote: "",
+      schema: "bwl.ui/1", version: "0.4.3", safeMode: false, safeModeReason: "", touched: false, touchedNote: "",
       channel: "dumpsys", watcher: { running: true, mode: "inotify", pid: 1 },
       lastWrite: { ts: 0, file: "", sha256: "" }, backups: [{ id: "orig", ts: 0, files: 9 }], desired: {},
       layers: LAYERS_ORDER.map(function (id) { return { id: id, ok: true, readOnly: id === "invalid" || id === "rompreset" }; }),

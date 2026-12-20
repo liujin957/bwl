@@ -59,6 +59,11 @@ if ! command -v bwl_safe_mode_active >/dev/null 2>&1; then
   bwl_safe_mode_reason() { printf 'safe-mode\n'; }
 fi
 
+# 角色分发前先读配置：lowfreq 分支要用 BWL_LOWFREQ_INTERVAL。
+if command -v bwl_watch_load_config >/dev/null 2>&1; then
+  bwl_watch_load_config
+fi
+
 # ================= 事件 / worker / 低频 角色 =================
 
 case "$BWL_ROLE" in
@@ -421,9 +426,6 @@ bwl_svc_snapshot_orig
 bwl_svc_integrity_check
 
 # (c) inotifyd 只读监听 + debounce 800ms → bwl apply
-if command -v bwl_watch_load_config >/dev/null 2>&1; then
-  bwl_watch_load_config
-fi
 if command -v bwl_watch_start_daemon >/dev/null 2>&1; then
   bwl_watch_start_daemon
   _svc_rc=$?

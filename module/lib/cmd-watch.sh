@@ -156,6 +156,10 @@ bwl_watch_kill_pid() {
   case "$_kp_p" in ''|*[!0-9]*|0) return 1 ;; esac
   if bwl_watch_pid_alive "$_kp_p" "$_kp_tok"; then
     kill "$_kp_p" 2>/dev/null
+    bwl_watch_sleep 0.3
+    if bwl_watch_pid_alive "$_kp_p" "$_kp_tok"; then
+      kill -9 "$_kp_p" 2>/dev/null
+    fi
     return 0
   fi
   return 1
@@ -276,7 +280,7 @@ bwl_watch_event_main() {
 
   # 先按 toybox 字母事件校验：只允许 help 里列出的字母
   case "$_ev_ev" in
-    *[!acewrDM0uoxmydn]*)
+    *[!cewDMuoxmydn]*)
       # 不是纯字母事件，按事件名列表校验
       case "$_ev_ev" in
         ,*|*,|*,,*) return 0 ;;
@@ -286,7 +290,7 @@ bwl_watch_event_main() {
       IFS=','
       for _ev_tok in $_ev_ev; do
         case "$_ev_tok" in
-          access|attrib|close_nowrite|close_write|create|delete|delete_self|modify|move|move_self|moved_from|moved_to|open|unmount|overflow|ignored) : ;;
+          attrib|close_write|create|delete|delete_self|modify|move|move_self|moved_from|moved_to|unmount|overflow|ignored) : ;;
           *) _ev_ok=0; break ;;
         esac
         case "$_ev_tok" in
@@ -405,7 +409,7 @@ bwl_watch_spawn_inotifyd() {
     return 1
   fi
 
-  for _si_v in names letters none; do
+  for _si_v in letters names none; do
     _si_args=""
     for _si_t in "$(bwl_watch_dir)" "$(bwl_watch_file)"; do
       [ -e "$_si_t" ] || continue
@@ -414,7 +418,7 @@ bwl_watch_spawn_inotifyd() {
           _si_args="$_si_args $_si_t:modify,close_write,moved_from,moved_to,create,delete,delete_self,move_self"
           ;;
         letters)
-          _si_args="$_si_args $_si_t:mcwdn"
+          _si_args="$_si_args $_si_t:mcwdny"
           ;;
         *)
           _si_args="$_si_args $_si_t"
@@ -530,6 +534,8 @@ bwl_watch_stop() {
   _st_q=${1:-0}
   _st_d="$(bwl_watch_data)"
   mkdir -p "$_st_d/queue" "$_st_d/state" 2>/dev/null
+  # stop 哨兵必须先落盘，再杀进程：避免 in-flight worker 在 kill 期间继续 apply
+  : >"$_st_d/queue/stop" 2>/dev/null
   _st_out=$(bwl_watch_refresh)
   _st_m=$(printf '%s\n' "$_st_out" | awk '{print $2}')
   _st_p=$(printf '%s\n' "$_st_out" | awk '{print $3}')
@@ -544,8 +550,6 @@ bwl_watch_stop() {
   bwl_watch_kill_pid "$(cat "$_st_d/state/watch-inotifyd.pid" 2>/dev/null)" inotifyd
   bwl_watch_kill_pid "$(cat "$_st_d/state/watch-lowfreq.pid" 2>/dev/null)" service.sh
   rm -f "$_st_d/state/watch-inotifyd.pid" "$_st_d/state/watch-lowfreq.pid" 2>/dev/null
-  # stop 哨兵：正在 debounce 的 worker 与低频循环看到它就不再 apply
-  : >"$_st_d/queue/stop" 2>/dev/null
   rm -rf "$_st_d/queue/lock" "$_st_d/queue/lock.stale."* "$_st_d/queue/dirty" \
          "$_st_d/queue/rearm" 2>/dev/null
   bwl_watch_state_write false none 0
@@ -631,7 +635,7 @@ bwl_watch_cmd_start() {
   case "$_cs_out" in
     true*)
       printf 'watch: already running (%s)\n' "$_cs_out"
-      bwl_watch_print_state $(printf '%s\n' "$_cs_out")
+      bwl_watch_print_state $_cs_out
       return 0
       ;;
   esac

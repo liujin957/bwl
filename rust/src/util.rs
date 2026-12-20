@@ -12,7 +12,7 @@ use std::process::Command;
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const VERSION: &str = "0.4.2";
+pub const VERSION: &str = "0.4.3";
 pub const LAYER_IDS: [&str; 8] = ["doze","invalid","optstatus","allowprohibit","oplusdoze","startnotify","startup","rompreset"];
 
 extern "C" {
